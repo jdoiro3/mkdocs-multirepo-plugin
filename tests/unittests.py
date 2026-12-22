@@ -64,6 +64,73 @@ class BaseCase(unittest.IsolatedAsyncioTestCase):
             for file in expected_files:
                 self.assertFileExists(file)
 
+    def create_local_git_fixture(self, repo_dir: pathlib.Path) -> pathlib.Path:
+        files = {
+            "docs/Getting Started/index.md": "# Getting Started\n",
+            "docs/More Info/guide.md": "# More Info\n",
+            "docs/simple/page.md": "# Simple\n",
+            "docs/excluded/other.md": "# Excluded\n",
+            "mkdocs.yml": "nav:\n  - Home: docs/Getting Started/index.md\n",
+        }
+        for rel_path, content in files.items():
+            file_path = repo_dir / rel_path
+            file_path.parent.mkdir(parents=True, exist_ok=True)
+            file_path.write_text(content, encoding="utf-8")
+        subprocess.run(["git", "init"], cwd=repo_dir, check=True, capture_output=True)
+        subprocess.run(
+            ["git", "checkout", "-b", "main"],
+            cwd=repo_dir,
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(
+            ["git", "config", "user.name", "Test User"],
+            cwd=repo_dir,
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(
+            ["git", "config", "user.email", "test@example.com"],
+            cwd=repo_dir,
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(["git", "add", "."], cwd=repo_dir, check=True, capture_output=True)
+        subprocess.run(
+            ["git", "commit", "-m", "Initial fixture"],
+            cwd=repo_dir,
+            check=True,
+            capture_output=True,
+        )
+        return repo_dir
+
+    async def run_paths_with_spaces_test(self, script: str):
+        async with tempfile.TemporaryDirectory() as temp_dir:
+            temp_dir_path = pathlib.Path(temp_dir)
+            fixture_dir = self.create_local_git_fixture(temp_dir_path / "fixture")
+            work_dir = temp_dir_path / "work"
+            work_dir.mkdir()
+            args = [
+                fixture_dir.resolve().as_uri(),
+                "docs-repo",
+                "main",
+                "docs/Getting Started/",
+                "docs/More Info/*",
+                "docs/simple/",
+                "mkdocs.yml",
+            ]
+            await util.execute_bash_script(script, args, work_dir)
+            repo_dir = work_dir / "docs-repo"
+            expected_files = [
+                repo_dir / "docs" / "Getting Started" / "index.md",
+                repo_dir / "docs" / "More Info" / "guide.md",
+                repo_dir / "docs" / "simple" / "page.md",
+                repo_dir / "mkdocs.yml",
+            ]
+            for file in expected_files:
+                self.assertFileExists(file)
+            self.assertFalse((repo_dir / "docs" / "excluded" / "other.md").exists())
+
 
 class TestUtil(BaseCase):
     def test_remove_parents(self):
@@ -97,6 +164,12 @@ class TestUtil(BaseCase):
 
     async def test_section_with_spaces_old(self):
         await self.run_script_test("sparse_clone_old.sh", "has spaces")
+
+    async def test_import_paths_with_spaces(self):
+        await self.run_paths_with_spaces_test("sparse_clone.sh")
+
+    async def test_import_paths_with_spaces_old(self):
+        await self.run_paths_with_spaces_test("sparse_clone_old.sh")
 
 
 class TestStructure(BaseCase):
